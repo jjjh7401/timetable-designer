@@ -92,6 +92,15 @@
   .modal-status.ok{color:#0a7a45;font-weight:600;}
   .modal-status.err{color:#dc2626;font-weight:600;}
   .saved-badge{font-size:12.5px;color:#0a7a45;font-weight:600;margin-top:8px;}
+  .proj-name{font-size:12.5px;color:var(--mut);font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .proj-list{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;}
+  .proj-item{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--bd);border-radius:10px;cursor:pointer;transition:.12s;}
+  .proj-item:hover{background:#f6f7f9;border-color:#c9cdd6;}
+  .proj-item .pi-main{flex:1;min-width:0;}
+  .proj-item .pi-name{font-size:14px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .proj-item .pi-meta{font-size:11.5px;color:var(--mut);margin-top:3px;}
+  .proj-item .pi-del{background:none;border:none;color:var(--mut);cursor:pointer;font-size:16px;padding:4px 8px;border-radius:6px;flex:none;}
+  .proj-item .pi-del:hover{background:#fdeaea;color:#dc2626;}
   .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;}
   .modal-actions .btn{padding:11px 20px;font-size:14px;}
   .model-sel{width:100%;font-size:14px;padding:11px 13px;border:1px solid var(--bd);border-radius:10px;font-family:inherit;background:#fff;color:var(--ink);margin-top:2px;cursor:pointer;}
@@ -121,6 +130,9 @@
     <span class="sub">PDF 강의정보 → 20종 디자인 시간표</span>
     <span class="sp"></span>
     <span class="status" id="dlStatus"></span>
+    <span class="proj-name" id="projName"></span>
+    <button class="btn" id="btnOpenProjects">📂 불러오기</button>
+    <button class="btn" id="btnSaveProject">💾 저장</button>
     <button class="btn" id="btnSettings">⚙ 설정</button>
     <button class="btn" id="btnHtml">HTML 저장</button>
     <button class="btn primary" id="btnPng">PNG 다운로드</button>
@@ -180,6 +192,32 @@
         <div class="preview-stage"><iframe id="previewFrame" scrolling="no"></iframe></div>
       </div>
       <div class="hint">실시간 미리보기 · 왼쪽에서 스타일을 바꾸고 가운데에서 강좌를 편집하세요</div>
+    </div>
+  </div>
+  <div class="modal-overlay" id="projectsModal">
+    <div class="modal">
+      <div class="modal-head"><h3 id="projModalTitle">📂 프로젝트</h3><button class="modal-close" id="projClose">✕</button></div>
+      <div class="modal-body">
+        <div id="savePane">
+          <div class="modal-sec-t">프로젝트 이름</div>
+          <div class="key-row">
+            <input id="projInput" type="text" placeholder="예: 2026 고3 여름 시간표" style="flex:1;font-size:13.5px;padding:9px 11px;border:1px solid var(--bd);border-radius:8px;">
+            <button class="btn primary" id="projSaveBtn">저장</button>
+          </div>
+          <div class="saved-badge" id="projSavedBadge" style="display:none"></div>
+          <div class="modal-sec-t" style="margin-top:20px">저장된 프로젝트</div>
+        </div>
+        <div id="projList" class="proj-list"></div>
+        <p class="modal-desc" id="projEmpty" style="display:none">저장된 프로젝트가 없습니다. 위에서 이름을 입력해 저장하세요.</p>
+        <div class="modal-actions" style="justify-content:space-between">
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="projExport">⬇ 파일로 내보내기</button>
+            <button class="btn" id="projImport">⬆ 파일 가져오기</button>
+            <input type="file" id="projImportInput" accept="application/json" hidden>
+          </div>
+          <button class="btn" id="projCloseBtn">닫기</button>
+        </div>
+      </div>
     </div>
   </div>
   <div class="modal-overlay" id="settingsModal">
@@ -808,7 +846,7 @@ function syncDocTypeUI(){
 
 const $ = (id)=>document.getElementById(id);
 let previewTimer=null;
-function schedulePreview(){ clearTimeout(previewTimer); previewTimer=setTimeout(renderPreview,220); }
+function schedulePreview(){ clearTimeout(previewTimer); previewTimer=setTimeout(renderPreview,220); scheduleAutosave(); }
 
 /* ---------- Style list ---------- */
 function buildStyleList(){
@@ -1345,6 +1383,152 @@ $('layoutSeg').addEventListener('click',(e)=>{
 });
 $('pvName').textContent=STYLE_META[state.styleKey].n; $('pvDesc').textContent=STYLE_META[state.styleKey].d;
 renderPreview();
+
+/* ---------- Project Save / Load ---------- */
+const PROJ_KEY='ttd_projects_v1';
+const AUTOSAVE_KEY='ttd_autosave_v1';
+let currentProjectId=null;
+let autosaveTimer=null;
+const SNAPSHOT_FIELDS=['styleKey','docType','layout','meta','data','weekly','sessions','catalog'];
+
+function snapshotState(){
+  const s={};
+  SNAPSHOT_FIELDS.forEach(function(f){ s[f]=JSON.parse(JSON.stringify(state[f])); });
+  return s;
+}
+function restoreState(s){
+  if(!s) return;
+  SNAPSHOT_FIELDS.forEach(function(f){ if(s[f]!==undefined) state[f]=JSON.parse(JSON.stringify(s[f])); });
+  ensureStyleForType(); ensureLayoutForType();
+  fillMetaInputs(); syncDocTypeUI(); buildStyleList(); buildEditor();
+  if(STYLE_META[state.styleKey]){ $('pvName').textContent=STYLE_META[state.styleKey].n; $('pvDesc').textContent=STYLE_META[state.styleKey].d; }
+  renderPreview();
+}
+function loadProjects(){ try{ return JSON.parse(localStorage.getItem(PROJ_KEY)||'[]'); }catch(e){ return []; } }
+function saveProjects(list){ try{ localStorage.setItem(PROJ_KEY, JSON.stringify(list)); }catch(e){ alert('저장 공간이 부족합니다: '+e.message); } }
+function pid(){ return 'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+
+function scheduleAutosave(){ clearTimeout(autosaveTimer); autosaveTimer=setTimeout(doAutosave, 800); }
+function doAutosave(){
+  try{ localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ projectId:currentProjectId, state:snapshotState(), at:Date.now() })); }catch(e){}
+}
+function setProjName(name){ const el=$('projName'); if(el) el.textContent=name?('● '+name):''; }
+
+function saveCurrentProject(){
+  const name=($('projInput').value||'').trim();
+  if(!name){ $('projInput').focus(); return; }
+  const list=loadProjects();
+  const now=Date.now();
+  const existing=list.filter(function(p){return p.name===name;})[0];
+  if(existing){
+    if(!confirm('같은 이름의 프로젝트가 있습니다. 덮어쓸까요?')) return;
+    existing.state=snapshotState(); existing.updatedAt=now; currentProjectId=existing.id;
+  } else {
+    const p={ id:pid(), name:name, state:snapshotState(), createdAt:now, updatedAt:now };
+    list.unshift(p); currentProjectId=p.id;
+  }
+  saveProjects(list); setProjName(name); doAutosave();
+  const badge=$('projSavedBadge'); if(badge){ badge.textContent='✓ 저장되었습니다'; badge.style.display='block'; setTimeout(function(){badge.style.display='none';},2000); }
+  renderProjectList();
+}
+function openProject(id){
+  const p=loadProjects().filter(function(x){return x.id===id;})[0];
+  if(!p) return;
+  restoreState(p.state); currentProjectId=p.id; setProjName(p.name);
+  if($('projInput')) $('projInput').value=p.name;
+  closeProjectsModal();
+}
+function deleteProject(id){
+  const list=loadProjects();
+  const p=list.filter(function(x){return x.id===id;})[0];
+  if(!p) return;
+  if(!confirm('\''+p.name+'\'' + ' 프로젝트를 삭제할까요?')) return;
+  saveProjects(list.filter(function(x){return x.id!==id;}));
+  if(currentProjectId===id){ currentProjectId=null; setProjName(''); }
+  renderProjectList();
+}
+function fmtDate(ts){ try{ var d=new Date(ts); var p=function(n){return String(n).padStart(2,'0');}; return (d.getMonth()+1)+'/'+d.getDate()+' '+p(d.getHours())+':'+p(d.getMinutes()); }catch(e){ return ''; } }
+function docTypeLabel(dt){ return ({group:'그룹표',weekly:'주간 격자',sessions:'회차 계획서',catalog:'상세 강좌표'})[dt]||dt; }
+function renderProjectList(){
+  const list=loadProjects();
+  const wrap=$('projList'); if(!wrap) return;
+  wrap.innerHTML='';
+  $('projEmpty').style.display=list.length?'none':'block';
+  list.forEach(function(p){
+    const it=document.createElement('div'); it.className='proj-item';
+    const dt=(p.state&&p.state.docType)||'group';
+    it.innerHTML='<div class="pi-main"><div class="pi-name">'+escapeHtmlP(p.name)+(p.id===currentProjectId?' <span style="color:var(--acc);font-size:11px">(현재)</span>':'')+'</div>'
+      +'<div class="pi-meta">'+docTypeLabel(dt)+' · '+fmtDate(p.updatedAt||p.createdAt)+' 저장</div></div>'
+      +'<button class="pi-del" title="삭제" data-del="'+p.id+'">🗑</button>';
+    it.addEventListener('click',function(e){ if(e.target.closest('[data-del]')) return; openProject(p.id); });
+    it.querySelector('[data-del]').addEventListener('click',function(e){ e.stopPropagation(); deleteProject(p.id); });
+    wrap.appendChild(it);
+  });
+}
+function escapeHtmlP(s){ var d=document.createElement('div'); d.textContent=String(s==null?'':s); return d.innerHTML; }
+function openProjectsModal(){
+  renderProjectList();
+  const p=loadProjects().filter(function(x){return x.id===currentProjectId;})[0];
+  if($('projInput')) $('projInput').value=(state.meta.title||'').trim()||(p?p.name:'');
+  if($('projSavedBadge')) $('projSavedBadge').style.display='none';
+  $('projectsModal').style.display='flex';
+}
+function closeProjectsModal(){ $('projectsModal').style.display='none'; }
+
+function exportProjects(){
+  const data=JSON.stringify({ app:'timetable-designer', version:1, projects:loadProjects(), exportedAt:Date.now() }, null, 2);
+  const blob=new Blob([data],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='timetable-projects-'+Date.now()+'.json'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},1000);
+}
+function importProjectsFile(file){
+  const rd=new FileReader();
+  rd.onload=function(){
+    try{
+      const obj=JSON.parse(rd.result);
+      const incoming=Array.isArray(obj)?obj:(obj.projects||[]);
+      if(!incoming.length){ alert('가져올 프로젝트가 없습니다.'); return; }
+      const list=loadProjects();
+      const byId={}; list.forEach(function(p){byId[p.id]=true;});
+      let added=0;
+      incoming.forEach(function(p){
+        if(!p||!p.state) return;
+        var np={ id:(p.id&&!byId[p.id])?p.id:pid(), name:p.name||'가져온 프로젝트', state:p.state, createdAt:p.createdAt||Date.now(), updatedAt:p.updatedAt||Date.now() };
+        list.unshift(np); byId[np.id]=true; added++;
+      });
+      saveProjects(list); renderProjectList();
+      alert(added+'개 프로젝트를 가져왔습니다.');
+    }catch(e){ alert('파일을 읽지 못했습니다: '+e.message); }
+  };
+  rd.readAsText(file);
+}
+
+(function bindProjects(){
+  $('btnSaveProject').onclick=openProjectsModal;
+  $('btnOpenProjects').onclick=openProjectsModal;
+  $('projClose').onclick=closeProjectsModal;
+  $('projCloseBtn').onclick=closeProjectsModal;
+  $('projSaveBtn').onclick=saveCurrentProject;
+  $('projInput').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); saveCurrentProject(); } });
+  $('projExport').onclick=exportProjects;
+  $('projImport').onclick=function(){ $('projImportInput').click(); };
+  $('projImportInput').onchange=function(e){ if(e.target.files[0]){ importProjectsFile(e.target.files[0]); e.target.value=''; } };
+  $('projectsModal').addEventListener('click',function(e){ if(e.target.id==='projectsModal') closeProjectsModal(); });
+  // restore autosave from a previous unsaved session
+  try{
+    const raw=localStorage.getItem(AUTOSAVE_KEY);
+    if(raw){
+      const a=JSON.parse(raw);
+      if(a&&a.state){
+        currentProjectId=a.projectId||null;
+        restoreState(a.state);
+        if(currentProjectId){ const p=loadProjects().filter(function(x){return x.id===currentProjectId;})[0]; if(p) setProjName(p.name); }
+      }
+    }
+  }catch(e){}
+})();
+
 
 </script>
 </body>
