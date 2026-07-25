@@ -1469,7 +1469,7 @@ function escapeHtmlP(s){ var d=document.createElement('div'); d.textContent=Stri
 function openProjectsModal(){
   renderProjectList();
   const p=loadProjects().filter(function(x){return x.id===currentProjectId;})[0];
-  if($('projInput')) $('projInput').value=p?p.name:(state.meta.title||'');
+  if($('projInput')) $('projInput').value=(state.meta.title||'').trim()||(p?p.name:'');
   if($('projSavedBadge')) $('projSavedBadge').style.display='none';
   $('projectsModal').style.display='flex';
 }
