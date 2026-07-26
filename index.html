@@ -1398,13 +1398,14 @@ async function analyzeWithAI(){
   try{
     const merged={title:'',academy:'',phone:'',website:'',docType:'',data:[],weekly:[],catalog:[],sessionsPlan:null};
     let forced=null;
+    let total=1;
     if(sourceMode==='excel'){
       setAnalyze('AI 분석 중… (Excel 표 분석)');
       const objs=await __extractText(sourceText,forced);
       objs.forEach(function(o){ if(!forced){ const dt=__detectType(o); if(dt) forced=dt; } __mergeInto(merged,o); });
     } else {
       const CHUNK=3;
-      const total=Math.ceil(pdfImages.length/CHUNK);
+      total=Math.ceil(pdfImages.length/CHUNK);
       for(let ci=0, part=0; ci<pdfImages.length; ci+=CHUNK, part++){
         const imgs=pdfImages.slice(ci,ci+CHUNK);
         setAnalyze('AI 분석 중… ('+(part+1)+'/'+total+' 묶음)'+(total>1?' · 페이지를 나눠 분석 중':''));
