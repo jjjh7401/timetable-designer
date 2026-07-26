@@ -92,6 +92,7 @@
   .modal-status.ok{color:#0a7a45;font-weight:600;}
   .modal-status.err{color:#dc2626;font-weight:600;}
   .saved-badge{font-size:12.5px;color:#0a7a45;font-weight:600;margin-top:8px;}
+  .excel-preview{background:#f6f7f9;border:1px solid var(--bd);border-radius:8px;padding:10px 12px;font-size:11px;line-height:1.5;color:#374151;max-height:180px;overflow:auto;white-space:pre;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
   .proj-name{font-size:12.5px;color:var(--mut);font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .proj-list{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;}
   .proj-item{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--bd);border-radius:10px;cursor:pointer;transition:.12s;}
@@ -127,7 +128,7 @@
 <body>
   <div class="topbar">
     <div class="logo"><span class="dot"></span>시간표 디자이너</div>
-    <span class="sub">PDF 강의정보 → 20종 디자인 시간표</span>
+    <span class="sub">PDF · Excel 강의정보 → 20종 디자인 시간표</span>
     <span class="sp"></span>
     <span class="status" id="dlStatus"></span>
     <span class="proj-name" id="projName"></span>
@@ -143,12 +144,12 @@
       <div id="styleList"></div>
     </div>
     <div class="col editor">
-      <div class="sec-t">원본 PDF 업로드</div>
+      <div class="sec-t">원본 파일 업로드 <span class="sec-note">PDF · Excel · CSV</span></div>
       <div class="pdf-drop" id="pdfDrop">
         <div class="pdf-ico">📄</div>
-        <div class="pdf-txt"><b>PDF를 여기에 드롭</b> 또는 클릭해서 선택</div>
+        <div class="pdf-txt"><b>PDF · Excel · CSV를 드롭</b> 또는 클릭해서 선택</div>
         <div class="pdf-sub">시간표 원본을 올리면 AI가 분석해 아래 항목을 자동으로 채웁니다</div>
-        <input type="file" id="pdfInput" accept="application/pdf" hidden>
+        <input type="file" id="pdfInput" accept="application/pdf,.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" hidden>
       </div>
       <div class="pdf-preview" id="pdfPreview" style="display:none"></div>
       <div id="pdfActions" style="display:none"><button class="btn-analyze" id="btnAnalyze">✨ AI로 분석해서 자동 채우기</button></div>
@@ -1170,7 +1171,14 @@ function fillMetaInputs(){ $('metaTitle').value=state.meta.title||''; if($('meta
 function setAnalyze(t){ const el=$('analyzeStatus'); if(el) el.textContent=t||''; }
 
 let pdfImages=[];
+let sourceMode='pdf';   // 'pdf' | 'excel'
+let sourceText='';      // Excel/CSV에서 추출한 표 텍스트
 let pdfjsReady=null;
+let sheetReady=null;
+async function ensureSheet(){
+  if(!sheetReady){ sheetReady=loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); }
+  return sheetReady;
+}
 function loadScript(src){ return new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('load fail '+src)); document.head.appendChild(s); }); }
 async function ensurePdfjs(){
   if(!pdfjsReady){ pdfjsReady=(async()=>{
@@ -1181,6 +1189,7 @@ async function ensurePdfjs(){
 }
 async function handlePdf(file){
   try{
+    sourceMode='pdf'; sourceText='';
     setAnalyze('PDF 읽는 중…'); await ensurePdfjs();
     const buf=await file.arrayBuffer();
     const pdf=await window.pdfjsLib.getDocument({data:buf}).promise;
@@ -1203,6 +1212,36 @@ async function handlePdf(file){
   }catch(err){ setAnalyze('PDF 읽기 실패'); alert('PDF를 읽지 못했습니다: '+err.message); }
 }
 
+async function handleExcel(file){
+  try{
+    sourceMode='excel'; pdfImages=[];
+    setAnalyze('Excel 읽는 중…'); await ensureSheet();
+    const buf=await file.arrayBuffer();
+    const wb=window.XLSX.read(buf,{type:'array'});
+    let text='';
+    wb.SheetNames.forEach(function(name){
+      const ws=wb.Sheets[name];
+      const csv=window.XLSX.utils.sheet_to_csv(ws,{blankrows:false});
+      if(csv.trim()){ text+='### 시트: '+name+'\n'+csv.trim()+'\n\n'; }
+    });
+    sourceText=text.trim();
+    if(!sourceText){ setAnalyze('Excel에서 읽을 데이터가 없습니다'); alert('빈 파일이거나 읽을 표가 없습니다.'); return; }
+    const prev=$('pdfPreview'); prev.style.display='block'; prev.innerHTML='';
+    const box=document.createElement('pre'); box.className='excel-preview'; box.textContent=sourceText.slice(0,1200)+(sourceText.length>1200?'\n…':'');
+    prev.appendChild(box);
+    $('pdfActions').style.display='block';
+    const rows=sourceText.split('\n').length;
+    setAnalyze(wb.SheetNames.length+'개 시트·'+rows+'행 로드됨. ‘AI로 분석’을 눌러 자동으로 채우세요');
+  }catch(err){ setAnalyze('Excel 읽기 실패'); alert('Excel을 읽지 못했습니다: '+err.message); }
+}
+function handleFile(file){
+  if(!file) return;
+  const name=(file.name||'').toLowerCase();
+  const isExcel=/\.(xlsx|xls|csv)$/.test(name) || /spreadsheet|excel|csv/.test(file.type||'');
+  if(isExcel) return handleExcel(file);
+  if(file.type==='application/pdf' || /\.pdf$/.test(name)) return handlePdf(file);
+  alert('지원하지 않는 형식입니다. PDF, Excel(.xlsx/.xls), CSV만 가능합니다.');
+}
 const AI_SCHEMA={type:'OBJECT',properties:{title:{type:'STRING'},academy:{type:'STRING'},phone:{type:'STRING'},website:{type:'STRING'},docType:{type:'STRING'},data:{type:'ARRAY',items:{type:'OBJECT',properties:{school:{type:'STRING'},courses:{type:'ARRAY',items:{type:'OBJECT',properties:{subject:{type:'STRING'},teacher:{type:'STRING'},org:{type:'STRING'},course:{type:'STRING'},sessions:{type:'STRING'},day:{type:'STRING'},ap:{type:'STRING'},time:{type:'STRING'},start:{type:'STRING'},sci:{type:'BOOLEAN'},label:{type:'STRING'},clinic:{type:'STRING'},extra:{type:'STRING'}}}}}}},weekly:{type:'ARRAY',items:{type:'OBJECT',properties:{day:{type:'STRING'},start:{type:'STRING'},end:{type:'STRING'},subject:{type:'STRING'},teacher:{type:'STRING'},room:{type:'STRING'},note:{type:'STRING'}}}},sessionsPlan:{type:'OBJECT',properties:{course:{type:'STRING'},teacher:{type:'STRING'},target:{type:'STRING'},period:{type:'STRING'},items:{type:'ARRAY',items:{type:'OBJECT',properties:{no:{type:'STRING'},date:{type:'STRING'},topic:{type:'STRING'},content:{type:'STRING'},note:{type:'STRING'}}}}}},catalog:{type:'ARRAY',items:{type:'OBJECT',properties:{subject:{type:'STRING'},courses:{type:'ARRAY',items:{type:'OBJECT',properties:{subjectCell:{type:'STRING'},teacher:{type:'STRING'},org:{type:'STRING'},title:{type:'STRING'},subtitle:{type:'STRING'},sections:{type:'ARRAY',items:{type:'OBJECT',properties:{heading:{type:'STRING'},items:{type:'ARRAY',items:{type:'STRING'}}}}},schedules:{type:'ARRAY',items:{type:'OBJECT',properties:{time:{type:'STRING'},day:{type:'STRING'},start:{type:'STRING'}}}}}}}}}}}};
 const AI_PROMPT='너는 학원 시간표/강의계획서 PDF·이미지를 분석해 JSON으로 구조화하는 도우미야. 모든 페이지를 읽고 아래 규칙대로 채워줘.\n[1단계: 문서 유형 판별 → docType]\n- "catalog": 과목별 표에서 각 강좌의 수업 내용 칸에 여러 줄 상세 설명(○ 수업 특징/수업 구성/콘텐츠/관리 같은 섹션과 - 불릿)이 있는 상세 강좌 안내형.\n- "group": 학교/학년/반 등 그룹별로 강좌를 한 줄씩 요약한 표 (상세 설명 불릿 없음).\n- "weekly": 요일(월~일)과 시간 격자에 수업을 배치한 주간 시간표.\n- "sessions": 1회차, 2회차처럼 회차별 주제/내용이 나열된 강의 계획서.\n가장 가까운 유형 하나를 docType에 넣고, 그 유형의 데이터만 채워. 나머지 유형 필드는 빈 배열/빈 값으로 둬.\n[docType=catalog → catalog]\n- 과목 페이지(국어/영어/수학 등)별로 catalog 배열 항목(subject)으로 그룹핑. 모든 페이지, 모든 강좌를 빠짐없이.\n- 각 강좌: subjectCell(과목 열 표기 예 "국어 특강", "미적분"), teacher(강사명), org(소속/출신, 여러 줄이면 \\n으로 연결), title(강좌명 첫 줄), subtitle(강좌명 아래 부제, 없으면 ""), sections(수업 내용의 ○ 섹션들: heading은 ○ 제외한 제목, items는 - 제외한 각 줄 텍스트 배열 — ■로 시작하는 소제목과 ※ 참고는 기호 포함 그대로 항목으로), schedules(시간/요일·개강일 블록이 여러 개면 모두: time 예 "am8:40~12:40", day 예 "토요일", start 예 "7/11" 또는 "7/19 ~ 8/16").\n[docType=group → data]\n- 학교/학년별로 data 배열 항목(school)로 그룹핑.\n- 각 강좌: subject(과목), teacher(강사명), org(소속/출신, 없으면 ""), course(강좌명), sessions(회차 예 "6+1"), day(요일 한 글자 예 "토"), ap("am" 또는 "pm"), time("09:00~12:00" 24시간 형식), start(개강일 예 "8/29"), sci(과학/특별과목이면 true 아니면 false), label(마감/신설/특강/인기 중 표시된 것, 없으면 ""), clinic(클리닉·비고 있으면 아니면 ""), extra(수강료·강의실 등 그 외 정보를 "키: 값" 형태로, 없으면 "").\n[docType=weekly → weekly]\n- 각 수업: day(월~일 중 한 글자), start("18:30" 24시간 형식), end("21:30"), subject(과목/수업명), teacher(강사, 없으면 ""), room(강의실, 없으면 ""), note(비고, 없으면 "").\n[docType=sessions → sessionsPlan]\n- course(강좌명), teacher(강사), target(대상), period(기간 예 "8/22 ~ 10/3").\n- items: no(회차 숫자 문자열), date(날짜), topic(주제), content(세부 내용, 없으면 ""), note(비고, 없으면 "").\n[공통]\n- title(문서 제목, 표지가 있으면 표지 제목), academy(학원명), phone(전화번호), website(웹사이트)도 찾아 채워. 없으면 "".\n- 반드시 JSON만 출력.';
 
@@ -1305,6 +1344,38 @@ async function __callGemini(images,forced){
   txt=txt.trim().replace(/^```json/i,'').replace(/^```/,'').replace(/```$/,'').trim();
   try{ return JSON.parse(txt); }catch(pe){ throw new Error('응답 형식 오류'+(fr?' ('+fr+')':'')+': '+txt.slice(0,80)); }
 }
+async function __callGeminiText(text,forced){
+  var extra=forced?('\n[강제] 이 문서의 docType은 이미 \''+forced+'\'로 확정되었다. 반드시 \''+forced+'\' 유형의 데이터만 채우고 docType도 \''+forced+'\'로 응답하라. 다른 유형 필드는 비워라.'):'';
+  var note='\n\n[입력 형식] 아래는 Excel/CSV에서 추출한 표 텍스트다(각 시트는 ### 시트: 로 구분). 이미지가 아니라 이 표를 읽고 규칙대로 JSON을 채워라.\n=== 표 데이터 시작 ===\n'+text+'\n=== 표 데이터 끝 ===';
+  var body={contents:[{parts:[{text:AI_PROMPT+extra+note}]}],generationConfig:{responseMimeType:'application/json',responseSchema:AI_SCHEMA,maxOutputTokens:32768,temperature:0.2}};
+  var ctrl=new AbortController(); var to=setTimeout(function(){ctrl.abort();},180000);
+  var res=await fetch(GEMINI_URL(getKey()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctrl.signal}).finally(function(){clearTimeout(to);});
+  if(!res.ok){ var e=await res.text(); throw new Error('API '+res.status+' — '+e.slice(0,200)); }
+  var j=await res.json();
+  var cand=(j.candidates||[])[0]||{};
+  var t=(((cand.content||{}).parts)||[]).map(function(p){return p.text||'';}).join('');
+  var fr=cand.finishReason||'';
+  if(fr==='MAX_TOKENS'){ var er=new Error('MAX_TOKENS'); er.maxTokens=true; throw er; }
+  if(!t){ throw new Error('빈 응답'+(fr?' ('+fr+')':'')); }
+  t=t.trim().replace(/^```json/i,'').replace(/^```/,'').replace(/```$/,'').trim();
+  try{ return JSON.parse(t); }catch(pe){ throw new Error('응답 형식 오류'+(fr?' ('+fr+')':'')+': '+t.slice(0,80)); }
+}
+async function __extractText(text,forced){
+  try{ return [await __callGeminiText(text,forced)]; }
+  catch(err){
+    if(err.maxTokens){
+      var lines=text.split('\n');
+      if(lines.length>2){
+        var mid=Math.ceil(lines.length/2);
+        var a=await __extractText(lines.slice(0,mid).join('\n'),forced);
+        var nf=forced; if(!nf){ for(var i=0;i<a.length&&!nf;i++) nf=__detectType(a[i]); }
+        var b=await __extractText(lines.slice(mid).join('\n'),nf);
+        return a.concat(b);
+      }
+    }
+    throw err;
+  }
+}
 async function __extractPages(images,forced){
   try{ return [await __callGemini(images,forced)]; }
   catch(err){
@@ -1321,19 +1392,25 @@ async function __extractPages(images,forced){
 async function analyzeWithAI(){
   const key=getKey();
   if(!key){ alert('먼저 설정(⚙)에서 Gemini API 키를 입력·저장해주세요.'); openSettings(); return; }
-  if(!pdfImages.length){ alert('먼저 PDF를 업로드해주세요.'); return; }
+  if(sourceMode==='excel'? !sourceText : !pdfImages.length){ alert('먼저 파일(PDF 또는 Excel)을 업로드해주세요.'); return; }
   saveKeyVal(key);
   $('btnAnalyze').disabled=true;
   try{
-    const CHUNK=3;
-    const total=Math.ceil(pdfImages.length/CHUNK);
     const merged={title:'',academy:'',phone:'',website:'',docType:'',data:[],weekly:[],catalog:[],sessionsPlan:null};
     let forced=null;
-    for(let ci=0, part=0; ci<pdfImages.length; ci+=CHUNK, part++){
-      const imgs=pdfImages.slice(ci,ci+CHUNK);
-      setAnalyze('AI 분석 중… ('+(part+1)+'/'+total+' 묶음)'+(total>1?' · 페이지를 나눠 분석 중':''));
-      const objs=await __extractPages(imgs,forced);
+    if(sourceMode==='excel'){
+      setAnalyze('AI 분석 중… (Excel 표 분석)');
+      const objs=await __extractText(sourceText,forced);
       objs.forEach(function(o){ if(!forced){ const dt=__detectType(o); if(dt) forced=dt; } __mergeInto(merged,o); });
+    } else {
+      const CHUNK=3;
+      const total=Math.ceil(pdfImages.length/CHUNK);
+      for(let ci=0, part=0; ci<pdfImages.length; ci+=CHUNK, part++){
+        const imgs=pdfImages.slice(ci,ci+CHUNK);
+        setAnalyze('AI 분석 중… ('+(part+1)+'/'+total+' 묶음)'+(total>1?' · 페이지를 나눠 분석 중':''));
+        const objs=await __extractPages(imgs,forced);
+        objs.forEach(function(o){ if(!forced){ const dt=__detectType(o); if(dt) forced=dt; } __mergeInto(merged,o); });
+      }
     }
     merged.docType=forced||__detectType(merged)||'group';
     if(!merged.sessionsPlan) delete merged.sessionsPlan;
@@ -1351,10 +1428,10 @@ async function analyzeWithAI(){
   const drop=$('pdfDrop'), input=$('pdfInput');
   if(drop&&input){
     drop.onclick=()=>input.click();
-    input.onchange=e=>{ if(e.target.files[0]) handlePdf(e.target.files[0]); };
+    input.onchange=e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
     drop.ondragover=e=>{ e.preventDefault(); drop.classList.add('drag'); };
     drop.ondragleave=()=>drop.classList.remove('drag');
-    drop.ondrop=e=>{ e.preventDefault(); drop.classList.remove('drag'); const f=[].slice.call(e.dataTransfer.files).find(x=>x.type==='application/pdf'); if(f) handlePdf(f); };
+    drop.ondrop=e=>{ e.preventDefault(); drop.classList.remove('drag'); const f=[].slice.call(e.dataTransfer.files)[0]; if(f) handleFile(f); };
   }
   const btn=$('btnAnalyze'); if(btn) btn.onclick=analyzeWithAI;
   if($('openSettings')) $('openSettings').onclick=openSettings;
